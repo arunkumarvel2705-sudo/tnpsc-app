@@ -49,6 +49,7 @@ export interface MockReportProps {
   sessionId: string; // the mock's id
   paperId: string;
   timeUsedMs: number;
+  questionIds?: string[]; // a mini mock's served questions, passed right after submission (core/mock.mockReport)
   onPractise: (title: string, questionIds: string[]) => void; // e.g. the wrong-while-sure questions
   onDone: () => void;
 }

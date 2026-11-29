@@ -4,7 +4,7 @@
 import { useMemo } from "react";
 import { mockReport } from "../../core/mock";
 import type { MockReportProps } from "./contracts";
-import { confidenceLine, hiddenLine, hmm, marksText, unattemptedUnits, unitRows, wrongIds } from "./mockreport.helpers";
+import { confidenceLine, durationText, hiddenLine, marksText, unattemptedUnits, unitRows, wrongIds } from "./mockreport.helpers";
 import "./mockreport.css";
 
 const CONF_COLS = [
@@ -13,9 +13,12 @@ const CONF_COLS = [
   { key: "none", label: "No idea" },
 ] as const;
 
-export function MockReport({ bundle, log, sessionId, paperId, timeUsedMs, onPractise, onDone }: MockReportProps) {
-  const r = useMemo(() => mockReport(log, bundle, sessionId, paperId, timeUsedMs), [log, bundle, sessionId, paperId, timeUsedMs]);
-  const wrong = useMemo(() => wrongIds(log, bundle, sessionId, paperId), [log, bundle, sessionId, paperId]);
+export function MockReport({ bundle, log, sessionId, paperId, timeUsedMs, questionIds, onPractise, onDone }: MockReportProps) {
+  const r = useMemo(
+    () => mockReport(log, bundle, sessionId, paperId, timeUsedMs, questionIds),
+    [log, bundle, sessionId, paperId, timeUsedMs, questionIds],
+  );
+  const wrong = useMemo(() => wrongIds(log, bundle, sessionId, r.questionIds), [log, bundle, sessionId, r.questionIds]);
   const units = useMemo(() => unitRows(r), [r]);
   const skipped = useMemo(() => unattemptedUnits(r), [r]);
   const when = r.submittedAt
@@ -26,7 +29,7 @@ export function MockReport({ bundle, log, sessionId, paperId, timeUsedMs, onPrac
   return (
     <main className="wrap mockreport">
       <header className="top">
-        <h1>Mock report</h1>
+        <h1>{r.mini ? `Mini mock report · ${r.total} questions` : "Mock report"}</h1>
         {when && <span className="muted small">{when}</span>}
       </header>
 
@@ -42,7 +45,7 @@ export function MockReport({ bundle, log, sessionId, paperId, timeUsedMs, onPrac
           {r.unscored > 0 && <> · {r.unscored} deleted by TNPSC, not counted</>}
         </p>
         {r.hidden > 0 && <p className="muted small mrep-sub">{hiddenLine(r.hidden)}</p>}
-        {r.timeUsedMs > 0 && <p className="muted small mrep-sub">Time used {hmm(r.timeUsedMs)} of 3:00</p>}
+        {r.timeUsedMs > 0 && <p className="muted small mrep-sub">Time used {durationText(r.timeUsedMs)} of {durationText(r.timeLimitMs)}</p>}
       </article>
 
       {r.answered === 0 ? (
@@ -115,12 +118,12 @@ export function MockReport({ bundle, log, sessionId, paperId, timeUsedMs, onPrac
 
       <div className="mrep-foot">
         {misconceptions > 0 && (
-          <button className="primary wide" onClick={() => onPractise("Mock misconceptions", r.misconceptionIds)}>
+          <button className="primary wide" onClick={() => onPractise(r.mini ? "Mini mock misconceptions" : "Mock misconceptions", r.misconceptionIds)}>
             Practise the sure-but-wrong ones ({misconceptions})
           </button>
         )}
         {wrong.length > 0 && (
-          <button className={`wide ${misconceptions === 0 ? "primary" : ""}`} onClick={() => onPractise("Mock mistakes", wrong)}>
+          <button className={`wide ${misconceptions === 0 ? "primary" : ""}`} onClick={() => onPractise(r.mini ? "Mini mock mistakes" : "Mock mistakes", wrong)}>
             Practise all wrong answers ({wrong.length})
           </button>
         )}
