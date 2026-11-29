@@ -3,17 +3,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { builderPool, DEFAULT_SPEC, openMistakeQuestionIds, pickSet, sanitizeSpec, type BuilderSpec } from "../core/builder";
 import { applyTagReviews, sectionQuestionIds, tagReviewQueue } from "../core/content";
 import { computeState } from "../core/engine";
-import { MOCK_SECONDS, mockHistory, mockPaperChoices, paperQuestionIds } from "../core/mock";
+import { miniSessionId, mockHistory, mockPaperChoices, paperQuestionIds, SECONDS_PER_QUESTION } from "../core/mock";
+import { pickMiniMock } from "../core/minimock";
 import { buildLog, validateEvent } from "../core/events";
 import { localDay } from "../core/time";
 import type { AnswerGiven, ContentBundle, ErrorReason, LearningEvent, Question, TagReviewed } from "../core/types";
 import { AuthError, fetchBundle, pdfLink, pushEvents } from "../sync/github";
 import { store } from "../sync/store";
 import type { GsLang } from "./format";
-import { newDraft, remainingMs, type MockDraft } from "./mock";
+import { draftSeconds, newDraft, remainingMs, type MockDraft } from "./mock";
 import { QuestionPlayer } from "./QuestionPlayer";
 import { Builder } from "./screens/Builder";
 import { builderTitle } from "./screens/builder.helpers";
+import { MiniMockCard } from "./screens/MiniMock";
 import { MockReport } from "./screens/MockReport";
 import { MockRunner } from "./screens/MockRunner";
 import { Papers } from "./screens/Papers";
@@ -33,7 +35,7 @@ type View =
   | { name: "session" }
   | { name: "close"; session: Session }
   | { name: "mock" }
-  | { name: "mockReport"; sessionId: string; paperId: string; timeUsedMs: number }
+  | { name: "mockReport"; sessionId: string; paperId: string; timeUsedMs: number; questionIds?: string[] }
   | { name: "tags" }
   | { name: "syllabus" }
   | { name: "terms" }
@@ -114,7 +116,7 @@ export default function App() {
    */
   const submitMock = useCallback((d: MockDraft) => {
     if (store.mock()?.id !== d.id) return; // already submitted (the draft is cleared only after a safe write)
-    const end = Math.min(Date.now(), Date.parse(d.startedAt) + MOCK_SECONDS * 1000);
+    const end = Math.min(Date.now(), Date.parse(d.startedAt) + draftSeconds(d) * 1000);
     const at = new Date(end).toISOString();
     const version = store.bundle()?.version ?? "unknown";
     const events: LearningEvent[] = [];
@@ -135,7 +137,7 @@ export default function App() {
     setMock(null);
     setLog(readLog());
     setPending(store.pending().length);
-    setView({ name: "mockReport", sessionId: d.id, paperId: d.paperId, timeUsedMs: end - Date.parse(d.startedAt) });
+    setView({ name: "mockReport", sessionId: d.id, paperId: d.paperId, timeUsedMs: end - Date.parse(d.startedAt), questionIds: d.questionIds });
     void syncNow();
   }, [syncNow]);
 
@@ -219,7 +221,7 @@ export default function App() {
       onChange={(d) => { store.setMock(d); setMock(d); }}
       onSubmit={(d) => submitMock(d)} onPause={() => setView({ name: "tabs" })} />;
   if (view.name === "mockReport")
-    return <MockReport bundle={bundle} log={log} sessionId={view.sessionId} paperId={view.paperId} timeUsedMs={view.timeUsedMs}
+    return <MockReport bundle={bundle} log={log} sessionId={view.sessionId} paperId={view.paperId} timeUsedMs={view.timeUsedMs} questionIds={view.questionIds}
       onPractise={(title, ids) => start("quick", title, ids)} onDone={() => setView({ name: "tabs" })} />;
   if (view.name === "settings")
     return <Settings bundle={bundle} log={log} deviceId={store.deviceId()} pending={pending} syncState={sync} gsLang={gsLang} onGsLang={setGsLang}
@@ -252,6 +254,15 @@ export default function App() {
       {tab === "practice" && (
         <>
           {!mock && <Builder bundle={bundle} answers={answers} openMistakeIds={openMistakeIds} spec={builderSpec} onChange={setBuilderSpec} onStart={startBuilt} />}
+          <MiniMockCard bundle={bundle} log={log} draft={mock && !mock.paperId ? mock : null} otherRunning={!!mock?.paperId}
+            onStart={(size) => {
+              const ids = pickMiniMock(bundle, answers, size, crypto.randomUUID());
+              if (!ids.length) return;
+              const d = newDraft(miniSessionId(ids.length, crypto.randomUUID()), "", ids, new Date().toISOString(), ids.length * SECONDS_PER_QUESTION);
+              store.setMock(d); setMock(d); setView({ name: "mock" });
+            }}
+            onContinue={() => setView({ name: "mock" })}
+            onOpen={(sessionId) => setView({ name: "mockReport", sessionId, paperId: "", timeUsedMs: 0 })} />
           <MockCard bundle={bundle} log={log} draft={mock}
             onStart={(paperId) => {
               const ids = paperQuestionIds(bundle, paperId);
@@ -331,7 +342,9 @@ function MockCard({ bundle, log, draft, onStart, onContinue, onOpen }: {
         <h3>Full mock</h3>
         <span className="muted">{many ? `${choices.length} papers · 3 hours each` : `${choices[0]?.questions ?? 0} questions · 3 hours`}</span>
       </div>
-      {draft ? (
+      {draft && !draft.paperId ? (
+        <p className="muted small">Finish the mini mock first.</p>
+      ) : draft ? (
         <>
           <p className="muted small">
             In progress{many ? `: ${titleOf(draft.paperId)},` : ":"} {Object.keys(draft.answers).length} answered, {hhmm(left)} left. The clock keeps running.

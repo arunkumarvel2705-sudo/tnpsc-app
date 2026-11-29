@@ -112,3 +112,8 @@ button.wide { width: 100%; }
 .sy-topics > li { flex-wrap: wrap; }
 .sy-read { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 6px; flex-basis: 100%; }
 .sy-readlink { text-align: left; font-size: 0.9em; padding: 4px 0; }
+
+/* Mini mock: the two size buttons side by side, each with its part split under it. */
+.mini-starts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mini-starts button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 64px; }
+.mini-starts .small { font-weight: 400; opacity: 0.85; }

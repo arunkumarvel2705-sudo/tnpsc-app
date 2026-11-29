@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildLog } from "./events";
-import { MARKS_PER_QUESTION, MOCK_SECONDS, hiddenQuestionCount, mockHistory, mockPaperChoices, mockPaperId, mockReport, paperQuestionIds } from "./mock";
+import { MARKS_PER_QUESTION, MOCK_SECONDS, hiddenQuestionCount, miniMockHistory, miniSessionId, miniSize, mockSeconds, mockHistory, mockPaperChoices, mockPaperId, mockReport, paperQuestionIds } from "./mock";
 import type { AnswerGiven, Confidence, ContentBundle, ErrorTagged, LearningEvent, Option, Question } from "./types";
 
 // Synthetic paper, no real exam text. 10 questions:
@@ -342,5 +342,65 @@ describe("questions that need a figure are left out of the mock", () => {
 
   it("the paper choice shows the served count", () => {
     expect(mockPaperChoices(hiddenA3(), [])[0].questions).toBe(9);
+  });
+});
+
+describe("mini mocks", () => {
+  const MINI = miniSessionId(5, "u1"); // "mini-5-u1"
+  // A mini mock of 5 served questions across parts: t1, t2, g1, g2, a1. g2 left unanswered.
+  const served = ["t1", "t2", "g1", "g2", "a1"];
+  const miniLog = () => [
+    ans("t1", "A", "sure", { sessionId: MINI }),
+    ans("t2", "B", "sure", { sessionId: MINI }), // sure but wrong
+    ans("g1", "A", "guess", { sessionId: MINI }),
+    ans("a1", "C", "guess", { sessionId: MINI }),
+  ];
+
+  it("reads the size from the session id and gives the exam's pace", () => {
+    expect(MINI).toBe("mini-5-u1");
+    expect(miniSize(MINI)).toBe(5);
+    expect(miniSize("m1")).toBeNull();
+    expect(miniSize("1b2c-mini-5-x")).toBeNull();
+    expect(mockSeconds("m1")).toBe(MOCK_SECONDS);
+    expect(mockSeconds(miniSessionId(20, "x"))).toBe(20 * 54);
+    expect(mockSeconds(miniSessionId(50, "x"))).toBe(45 * 60);
+  });
+
+  it("scores against the served questions right after submission", () => {
+    const r = mockReport(miniLog(), bundle(), MINI, "", 10 * 60_000, served);
+    expect(r.mini).toBe(true);
+    expect(r.paperId).toBe("");
+    expect(r.questionIds).toEqual(served);
+    expect(r.total).toBe(5);
+    expect(r.hidden).toBe(0);
+    expect([r.answered, r.unanswered, r.correct, r.wrong]).toEqual([4, 1, 2, 2]);
+    expect(r.maxMarks).toBe(5 * 1.5);
+    expect(r.misconceptionIds).toEqual(["t2"]);
+    expect(r.parts.map((p) => [p.id, p.total, p.answered])).toEqual([["A", 2, 2], ["GS", 2, 1], ["APT", 1, 1]]);
+    expect(r.timeLimitMs).toBe(5 * 54_000);
+    expect(r.timeUsedMs).toBe(5 * 54_000); // capped at the mini mock's own limit, not 3 hours
+  });
+
+  it("opened from history, keeps the totals from the session id though unanswered questions left no event", () => {
+    const r = mockReport(miniLog(), bundle(), MINI, "", 0);
+    expect(r.questionIds).toEqual(["t1", "t2", "g1", "a1"]);
+    expect([r.total, r.answered, r.unanswered, r.correct]).toEqual([5, 4, 1, 2]);
+    expect(r.maxMarks).toBe(5 * 1.5);
+  });
+
+  it("keeps mini mocks out of full-mock history and lists them on their own", () => {
+    const log = [...mockOne(), ...miniLog().map((e) => ({ ...e, at: "2026-03-02T10:00:00.000Z" }))];
+    expect(mockHistory(log, bundle()).map((h) => h.sessionId)).toEqual(["m1"]);
+    expect(miniMockHistory(log, bundle())).toEqual([
+      { sessionId: MINI, size: 5, submittedAt: "2026-03-02T10:00:00.000Z", answered: 4, correct: 2, marks: 3, maxMarks: 7.5 },
+    ]);
+    expect(miniMockHistory(mockOne(), bundle())).toEqual([]);
+  });
+
+  it("a full mock's report is unchanged by the new fields", () => {
+    const r = mockReport(mockOne(), bundle(), "m1", "p1", 3_600_000);
+    expect(r.mini).toBe(false);
+    expect(r.questionIds).toEqual(paperQuestionIds(bundle(), "p1"));
+    expect(r.timeLimitMs).toBe(MOCK_SECONDS * 1000);
   });
 });

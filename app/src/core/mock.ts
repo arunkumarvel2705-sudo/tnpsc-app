@@ -35,6 +35,29 @@ import type { AnswerGiven, ContentBundle, LearningEvent, Question } from "./type
 export const MOCK_SECONDS = 3 * 60 * 60;
 export const MARKS_PER_QUESTION = 1.5;
 
+// Mini mocks: a short timed set drawn from every paper (core/minimock picks it), sat and scored like a full
+// mock. The event format is fixed, so a mini mock is known by its session id, "mini-<size>-<uuid>": that
+// keeps it out of full-mock history and tells its report how many questions were served.
+export const MINI_SIZES = [20, 50] as const;
+/** The real exam's pace: 3 hours for 200 questions. */
+export const SECONDS_PER_QUESTION = MOCK_SECONDS / 200;
+
+export function miniSessionId(size: number, uuid: string): string {
+  return `mini-${size}-${uuid}`;
+}
+
+/** Questions served in a mini mock, from its session id; null for a full mock. */
+export function miniSize(sessionId: string): number | null {
+  const m = /^mini-(\d+)-/.exec(sessionId);
+  return m ? Number(m[1]) : null;
+}
+
+/** Time allowed for a mock session: 3 hours for a paper, the real pace for a mini mock. */
+export function mockSeconds(sessionId: string): number {
+  const n = miniSize(sessionId);
+  return n === null ? MOCK_SECONDS : n * SECONDS_PER_QUESTION;
+}
+
 export interface PartScore {
   id: "A" | "GS" | "APT";
   label: string;
@@ -47,7 +70,9 @@ export interface PartScore {
 
 export interface MockReport {
   sessionId: string;
-  paperId: string;
+  paperId: string; // "" for a mini mock
+  mini: boolean;
+  questionIds: string[]; // served, in order; for an old mini mock opened from history, the answered ones
   submittedAt: string; // `at` of the latest answer in the session
   total: number; // questions served in the mock (the paper less hidden ones)
   hidden: number; // questions of the paper left out because they need a figure the app cannot show yet
@@ -63,6 +88,7 @@ export interface MockReport {
   confidence: Record<"sure" | "guess" | "none", { correct: number; wrong: number }>;
   misconceptionIds: string[];
   timeUsedMs: number;
+  timeLimitMs: number;
 }
 
 /** Questions of one paper a mock serves, in bundle (paper) order: hidden (figure) questions are left out. */
@@ -98,15 +124,21 @@ export function mockPaperId(answers: AnswerGiven[], bundle: ContentBundle): stri
   return ranked[0]?.[0] ?? bundle.papers[0]?.id ?? "";
 }
 
+/**
+ * The report for one mock session. A mini mock's served questions are not in the log (unanswered ones leave
+ * no event), so the shell passes them right after submission; opened later from history, the report uses
+ * the answered questions and the size in the session id, so totals stay right and parts count answered ones.
+ */
 export function mockReport(
   log: LearningEvent[],
   bundle: ContentBundle,
   sessionId: string,
   paperId: string,
   timeUsedMs: number,
+  questionIds?: string[],
 ): MockReport {
   const mine = answersOf(log).filter((e) => e.mode === "mock" && e.sessionId === sessionId);
-  return reportFrom(mine, bundle, sessionId, paperId, timeUsedMs);
+  return reportFrom(mine, bundle, sessionId, paperId, timeUsedMs, questionIds);
 }
 
 const PART_LABELS: Record<PartScore["id"], string> = {
@@ -116,18 +148,23 @@ const PART_LABELS: Record<PartScore["id"], string> = {
 };
 const PART_ORDER: PartScore["id"][] = ["A", "GS", "APT"];
 
-function partOf(q: Question): PartScore["id"] {
+export function partOf(q: Question): PartScore["id"] {
   if (q.section === "tamil") return "A";
   return q.unitId?.startsWith("ccse4.apt") ? "APT" : "GS";
 }
 
 /** The report from one session's mock answers (already filtered to that session and mode "mock"). */
-function reportFrom(mine: AnswerGiven[], bundle: ContentBundle, sessionId: string, paperId: string, timeUsedMs: number): MockReport {
+function reportFrom(
+  mine: AnswerGiven[], bundle: ContentBundle, sessionId: string, paperId: string, timeUsedMs: number, questionIds?: string[],
+): MockReport {
   const byId = new Map<string, Question>(bundle.questions.map((q) => [q.id, q]));
-  const paper = paperQuestionIds(bundle, paperId)
-    .map((id) => byId.get(id))
-    .filter((q): q is Question => q !== undefined);
   const latest = latestAnswers(mine);
+  const size = miniSize(sessionId);
+  const served =
+    size === null
+      ? paperQuestionIds(bundle, paperId)
+      : questionIds ?? bundle.questions.filter((q) => latest.has(q.id)).map((q) => q.id);
+  const paper = served.map((id) => byId.get(id)).filter((q): q is Question => q !== undefined);
 
   let submittedAt = "";
   for (const e of mine) if (e.at > submittedAt) submittedAt = e.at;
@@ -194,15 +231,20 @@ function reportFrom(mine: AnswerGiven[], bundle: ContentBundle, sessionId: strin
     })
     .map(([unitId, u]) => ({ unitId, name: unitName.get(unitId) ?? unitId, total: u.total, answered: u.answered, correct: u.correct }));
 
-  const scorable = paper.length - unscored;
+  // A mini mock opened from history knows only its answered questions; its size counts the rest.
+  const total = size === null ? paper.length : Math.max(size, paper.length);
+  const scorable = total - unscored;
+  const limitMs = mockSeconds(sessionId) * 1000;
   return {
     sessionId,
-    paperId,
+    paperId: size === null ? paperId : "",
+    mini: size !== null,
+    questionIds: paper.map((q) => q.id),
     submittedAt,
-    total: paper.length,
-    hidden: hiddenQuestionCount(bundle, paperId),
+    total,
+    hidden: size === null ? hiddenQuestionCount(bundle, paperId) : 0,
     answered,
-    unanswered: paper.length - answered,
+    unanswered: total - answered,
     correct,
     wrong,
     unscored,
@@ -212,7 +254,8 @@ function reportFrom(mine: AnswerGiven[], bundle: ContentBundle, sessionId: strin
     byUnit,
     confidence,
     misconceptionIds,
-    timeUsedMs: Math.max(0, Math.min(timeUsedMs, MOCK_SECONDS * 1000)),
+    timeUsedMs: Math.max(0, Math.min(timeUsedMs, limitMs)),
+    timeLimitMs: limitMs,
   };
 }
 
@@ -225,23 +268,50 @@ export interface MockHistoryEntry {
   maxMarks: number;
 }
 
-export function mockHistory(log: LearningEvent[], bundle: ContentBundle): MockHistoryEntry[] {
+/** Mock sessions in the log, grouped; `mini` picks mini mocks or full mocks. */
+function mockSessions(log: LearningEvent[], mini: boolean): Map<string, AnswerGiven[]> {
   const sessions = new Map<string, AnswerGiven[]>();
   for (const e of answersOf(log)) {
-    if (e.mode !== "mock") continue;
+    if (e.mode !== "mock" || (miniSize(e.sessionId) !== null) !== mini) continue;
     const list = sessions.get(e.sessionId);
     if (list) list.push(e);
     else sessions.set(e.sessionId, [e]);
   }
-  return [...sessions.entries()]
+  return sessions;
+}
+
+const newestFirst = (a: { submittedAt: string; sessionId: string }, b: { submittedAt: string; sessionId: string }) =>
+  a.submittedAt !== b.submittedAt ? (a.submittedAt < b.submittedAt ? 1 : -1) : a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
+
+/** Full mocks only: mini mocks have their own history (miniMockHistory). */
+export function mockHistory(log: LearningEvent[], bundle: ContentBundle): MockHistoryEntry[] {
+  return [...mockSessions(log, false).entries()]
     .map(([sessionId, mine]) => {
       const paperId = mockPaperId(mine, bundle);
       const r = reportFrom(mine, bundle, sessionId, paperId, 0);
       return { sessionId, paperId, submittedAt: r.submittedAt, answered: r.answered, marks: r.marks, maxMarks: r.maxMarks };
     })
-    .sort((a, b) =>
-      a.submittedAt !== b.submittedAt ? (a.submittedAt < b.submittedAt ? 1 : -1) : a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0,
-    );
+    .sort(newestFirst);
+}
+
+export interface MiniHistoryEntry {
+  sessionId: string;
+  size: number; // questions served
+  submittedAt: string;
+  answered: number;
+  correct: number;
+  marks: number;
+  maxMarks: number;
+}
+
+/** Mini mocks in the log, newest first, rescored under the current key like full mocks. */
+export function miniMockHistory(log: LearningEvent[], bundle: ContentBundle): MiniHistoryEntry[] {
+  return [...mockSessions(log, true).entries()]
+    .map(([sessionId, mine]) => {
+      const r = reportFrom(mine, bundle, sessionId, "", 0);
+      return { sessionId, size: r.total, submittedAt: r.submittedAt, answered: r.answered, correct: r.correct, marks: r.marks, maxMarks: r.maxMarks };
+    })
+    .sort(newestFirst);
 }
 
 /** One row of the "which paper?" choice on the mock card. */

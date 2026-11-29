@@ -1,14 +1,17 @@
 // Mock report: small pure helpers for the screen. Scoring stays in core (mock.ts, scoring.ts).
 import { answersOf } from "../../core/events";
-import { paperQuestionIds, type MockReport } from "../../core/mock";
+import type { MockReport } from "../../core/mock";
 import { latestAnswers, outcome } from "../../core/scoring";
 import type { ContentBundle, LearningEvent } from "../../core/types";
 
-/** Questions answered wrong in this mock (latest answer per question, current key; E counts as wrong), in paper order. */
-export function wrongIds(log: LearningEvent[], bundle: ContentBundle, sessionId: string, paperId: string): string[] {
+/**
+ * Questions answered wrong in this mock (latest answer per question, current key; E counts as wrong), in the
+ * order they were sat: `served` is MockReport.questionIds (the paper for a full mock).
+ */
+export function wrongIds(log: LearningEvent[], bundle: ContentBundle, sessionId: string, served: string[]): string[] {
   const latest = latestAnswers(answersOf(log).filter((e) => e.mode === "mock" && e.sessionId === sessionId));
   const byId = new Map(bundle.questions.map((q) => [q.id, q]));
-  return paperQuestionIds(bundle, paperId).filter((id) => {
+  return served.filter((id) => {
     const a = latest.get(id);
     const q = byId.get(id);
     return !!a && !!q && outcome(q, a.chosen) === "wrong";
@@ -24,6 +27,11 @@ export function marksText(n: number): string {
 export function hmm(ms: number): string {
   const mins = Math.floor(Math.max(0, ms) / 60000);
   return `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, "0")}`;
+}
+
+/** A time limit or time used in words: "18 min" under an hour, else h:mm ("3:00"). */
+export function durationText(ms: number): string {
+  return ms < 3600000 ? `${Math.floor(Math.max(0, ms) / 60000)} min` : hmm(ms);
 }
 
 export interface UnitRow {

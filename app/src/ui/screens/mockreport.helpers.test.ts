@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { mockReport, type MockReport } from "../../core/mock";
+import { mockReport, paperQuestionIds, type MockReport } from "../../core/mock";
 import type { AnswerGiven, ContentBundle, Option, Question } from "../../core/types";
-import { confidenceLine, hiddenLine, hmm, marksText, unattemptedUnits, unitRows, wrongIds } from "./mockreport.helpers";
+import { confidenceLine, durationText, hiddenLine, hmm, marksText, unattemptedUnits, unitRows, wrongIds } from "./mockreport.helpers";
 
 function q(id: string, n: number, unitId: string, extra: Partial<Question> = {}): Question {
   return {
@@ -32,11 +32,11 @@ describe("wrongIds", () => {
       ans("g1", "E"), ans("t2", "B"), ans("t1", "A"), ans("g2", "C"), ans("g3", "B"),
       ans("t1", "C", { mode: "practice" }), ans("t1", "C", { sessionId: "m2" }),
     ];
-    expect(wrongIds(log, bundle, "m1", "p1")).toEqual(["t2", "g1"]);
+    expect(wrongIds(log, bundle, "m1", paperQuestionIds(bundle, "p1"))).toEqual(["t2", "g1"]);
   });
   it("agrees with the report's wrong count", () => {
     const log = [ans("g1", "E"), ans("t2", "B"), ans("t1", "A"), ans("g2", "C")];
-    expect(wrongIds(log, bundle, "m1", "p1").length).toBe(mockReport(log, bundle, "m1", "p1", 0).wrong);
+    expect(wrongIds(log, bundle, "m1", paperQuestionIds(bundle, "p1")).length).toBe(mockReport(log, bundle, "m1", "p1", 0).wrong);
   });
   it("stays inside the mock's paper when the bundle holds two", () => {
     const two: ContentBundle = {
@@ -45,13 +45,13 @@ describe("wrongIds", () => {
       questions: [q("n1", 1, "ccse4.ta.u1", { paperId: "p0" }), ...bundle.questions],
     };
     const log = [ans("n1", "B"), ans("t2", "B")];
-    expect(wrongIds(log, two, "m1", "p1")).toEqual(["t2"]);
-    expect(wrongIds(log, two, "m1", "p0")).toEqual(["n1"]);
+    expect(wrongIds(log, two, "m1", paperQuestionIds(two, "p1"))).toEqual(["t2"]);
+    expect(wrongIds(log, two, "m1", paperQuestionIds(two, "p0"))).toEqual(["n1"]);
   });
   it("never offers a question that now needs a figure, even if an old mock answered it wrong", () => {
     const hidden: ContentBundle = { ...bundle, questions: bundle.questions.map((x) => (x.id === "t2" ? { ...x, figure: true as const } : x)) };
     const log = [ans("g1", "E"), ans("t2", "B")];
-    expect(wrongIds(log, hidden, "m1", "p1")).toEqual(["g1"]);
+    expect(wrongIds(log, hidden, "m1", paperQuestionIds(hidden, "p1"))).toEqual(["g1"]);
     expect(mockReport(log, hidden, "m1", "p1", 0)).toMatchObject({ wrong: 1, hidden: 1, total: 4 });
   });
 });
@@ -66,6 +66,9 @@ describe("format", () => {
     expect(hmm(0)).toBe("0:00");
     expect(hmm(2 * 3600000 + 7 * 60000 + 59000)).toBe("2:07");
     expect(hmm(3 * 3600000)).toBe("3:00");
+    expect(durationText(18 * 60000)).toBe("18 min");
+    expect(durationText(45 * 60000 - 1)).toBe("44 min");
+    expect(durationText(3 * 3600000)).toBe("3:00");
   });
 });
 
